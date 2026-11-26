@@ -2380,15 +2380,7 @@ int odp_crypto_op_enq(const odp_packet_t pkt_in[],
 		events[i] = odp_packet_to_event(out_pkts[i]);
 		queues[i] = session->p.compl_queue;
 	}
-
-	for (i = 0; i < num_pkt; i++) {
-		if (odp_unlikely(odp_queue_enq(queues[i], events[i]))) {
-			/* Completion queue is full. Retry enqueuing later. */
-			_odp_pending_queue_defer(&global->pending, &events[i], &queues[i],
-						 num_pkt - i);
-			break;
-		}
-	}
+	_odp_crypto_enqueue_completions(&global->pending, events, queues, num_pkt);
 
 	return num_pkt;
 }
