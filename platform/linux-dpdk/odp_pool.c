@@ -1677,8 +1677,8 @@ int odp_pool_ext_populate(odp_pool_t pool_hdl, void *buf[], uint32_t buf_size,
 		}
 
 		memhdr->mp = mp;
-		memhdr->addr = mb;
-		memhdr->iova = rte_mem_virt2iova(mb);
+		memhdr->addr = buf[i];
+		memhdr->iova = rte_mem_virt2iova(buf[i]);
 		memhdr->len = buf_size;
 		STAILQ_INSERT_TAIL(&mp->mem_list, memhdr, next);
 		mp->nb_mem_chunks++;
