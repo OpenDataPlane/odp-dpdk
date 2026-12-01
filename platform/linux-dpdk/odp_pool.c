@@ -1478,15 +1478,10 @@ static void init_ext_obj(struct rte_mempool *mp, void *arg, void *mbuf, unsigned
 	_odp_event_hdr_t *event_hdr = (_odp_event_hdr_t *)mbuf;
 	odp_event_vector_hdr_t *evv_hdr;
 	void **obj_uarea;
-	odp_pool_ext_param_t *p = &pool->ext_param;
 	uint32_t app_hdr_offset = sizeof(odp_packet_hdr_t);
-	uint32_t app_hdr_size = p->pkt.app_header_size;
-	uint32_t buf_size = p->pkt.buf_size;
 
 	RTE_ASSERT(mp->elt_size >= sizeof(struct rte_mbuf));
 	memset(mb, 0, app_hdr_offset);
-	memset((uint8_t *)mb + app_hdr_offset + app_hdr_size, 0,
-	       buf_size - app_hdr_offset - app_hdr_size);
 	/* Start of buffer is just after the ODP type specific header
 	 * which contains in the very beginning the rte_mbuf struct */
 	mb->buf_addr = (char *)mb + mb_ctor_arg->seg_buf_offset;
@@ -1494,6 +1489,7 @@ static void init_ext_obj(struct rte_mempool *mp, void *arg, void *mbuf, unsigned
 	mb->buf_iova = rte_mempool_virt2iova(mb) + mb_ctor_arg->seg_buf_offset;
 #endif
 	mb->buf_len = mb_ctor_arg->seg_buf_size;
+	memset(mb->buf_addr, 0, mb->buf_len);
 	mb->priv_size = rte_pktmbuf_priv_size(mp);
 
 	/* Keep some headroom between start of buffer and data */
@@ -1645,7 +1641,7 @@ int odp_pool_ext_populate(odp_pool_t pool_hdl, void *buf[], uint32_t buf_size,
 		mb_ctor_arg.type = params->type;
 		mb_ctor_arg.event_type = pool->type;
 		mb_ctor_arg.pool = pool;
-		init_ext_obj(mp, (void *)&mb_ctor_arg, (void *)mb, num_populated);
+		init_ext_obj(mp, (void *)&mb_ctor_arg, (void *)mb, pool->num_populated);
 		pool->num_populated++;
 	}
 
