@@ -1442,7 +1442,7 @@ odp_pool_t odp_pool_ext_create(const char *name,
 
 	format_pool_name(pool_name, rte_name);
 
-	mp = rte_mempool_create_empty(rte_name, num, blk_size, cache_size,
+	mp = rte_mempool_create_empty(rte_name, num, hdr_size + blk_size, cache_size,
 				      sizeof(struct rte_pktmbuf_pool_private), rte_socket_id(), 0);
 
 	if (mp == NULL) {
