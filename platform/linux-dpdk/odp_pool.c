@@ -1455,8 +1455,9 @@ odp_pool_t odp_pool_ext_create(const char *name,
 		goto error;
 	}
 
+	/* Exclude endmark trailer, so that rte_pktmbuf_detach() restores the correct 'buf_len' */
 	struct rte_pktmbuf_pool_private mbp_priv = {
-		.mbuf_data_room_size = blk_size,
+		.mbuf_data_room_size = blk_size - _ODP_EV_ENDMARK_SIZE,
 		.mbuf_priv_size = priv_size,
 	};
 
