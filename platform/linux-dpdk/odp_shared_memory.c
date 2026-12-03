@@ -26,8 +26,10 @@
 #include <inttypes.h>
 
 #include <rte_config.h>
+#include <rte_eal.h>
 #include <rte_errno.h>
 #include <rte_lcore.h>
+#include <rte_memory.h>
 #include <rte_memzone.h>
 
 /* Supported ODP_SHM_* flags */
@@ -476,9 +478,108 @@ void *odp_shm_addr(odp_shm_t shm)
 	return addr;
 }
 
+static bool range_in_one_page(uintptr_t addr, uint64_t size, uint64_t page_size)
+{
+	uintptr_t last;
+
+	if (page_size == 0)
+		return false;
+
+	if (size == 0)
+		return true;
+
+	last = addr + size - 1;
+
+	return addr / page_size == last / page_size;
+}
+
+/* Length of the IOVA contiguous range that starts from 'addr', at most 'len' bytes */
+static uint64_t iova_contig_len(uintptr_t addr, uint64_t len, uint64_t page_size)
+{
+	const struct rte_memseg_list *msl;
+	const struct rte_memseg *ms;
+	uintptr_t page;
+	rte_iova_t next;
+
+	if (page_size == 0 || len == 0)
+		return 0;
+
+	if (rte_eal_iova_mode() == RTE_IOVA_VA)
+		return len;
+
+	msl = rte_mem_virt2memseg_list((const void *)addr);
+	if (msl == NULL)
+		return 0;
+
+	page = addr - addr % page_size;
+	ms = rte_mem_virt2memseg((const void *)page, msl);
+
+	if (ms == NULL || ms->iova == RTE_BAD_IOVA)
+		return 0;
+
+	next = ms->iova + page_size;
+
+	for (page += page_size; page < addr + len; page += page_size, next += page_size) {
+		ms = rte_mem_virt2memseg((const void *)page, msl);
+
+		if (ms == NULL || ms->iova != next)
+			return page - addr;
+	}
+
+	return len;
+}
+
+/* The first segment is the longest IOVA contiguous range from the beginning of
+ * the block (or the first page if IOVA is not available). The rest of the block
+ * (if any) is reported as a second segment without IOVA and PA. */
+static uint32_t shm_segments(const shm_block_t *block, odp_shm_segment_info_t seg[2])
+{
+	const struct rte_memzone *mz = block->mz;
+	uintptr_t addr = (uintptr_t)mz->addr;
+	uint64_t size = block->size;
+	uint64_t page_size = mz->hugepage_sz;
+	uint64_t contig_len = iova_contig_len(addr, size, page_size);
+	uint64_t first_len = size;
+	uint32_t num = 1;
+	phys_addr_t pa;
+
+	if (size != 0 && page_size != 0 && contig_len != size &&
+	    !range_in_one_page(addr, size, page_size)) {
+		num = 2;
+		first_len = contig_len ? contig_len : page_size - addr % page_size;
+	}
+
+	seg[0].addr = addr;
+	seg[0].iova = ODP_SHM_IOVA_INVALID;
+	seg[0].pa   = ODP_SHM_PA_INVALID;
+	seg[0].len  = first_len;
+
+	if (contig_len > 0 && mz->iova != RTE_BAD_IOVA)
+		seg[0].iova = mz->iova;
+
+	if (seg[0].iova != ODP_SHM_IOVA_INVALID && rte_eal_iova_mode() == RTE_IOVA_PA) {
+		seg[0].pa = seg[0].iova;
+	} else if (range_in_one_page(addr, first_len, page_size)) {
+		pa = rte_mem_virt2phy(mz->addr);
+
+		if (pa != RTE_BAD_IOVA)
+			seg[0].pa = pa;
+	}
+
+	if (num == 2) {
+		seg[1].addr = addr + first_len;
+		seg[1].iova = ODP_SHM_IOVA_INVALID;
+		seg[1].pa   = ODP_SHM_PA_INVALID;
+		seg[1].len  = size - first_len;
+	}
+
+	return num;
+}
+
 int odp_shm_info(odp_shm_t shm, odp_shm_info_t *info)
 {
 	shm_block_t *block;
+	odp_shm_segment_info_t seg[2];
 	int idx = handle_to_idx(shm);
 
 	odp_spinlock_lock(&shm_tbl->lock);
@@ -497,7 +598,7 @@ int odp_shm_info(odp_shm_t shm, odp_shm_info_t *info)
 	info->size = block->size;
 	info->page_size = block->mz->hugepage_sz;
 	info->flags = shm_zone(block->mz)->flags;
-	info->num_seg = 1;
+	info->num_seg = shm_segments(block, seg);
 
 	odp_spinlock_unlock(&shm_tbl->lock);
 
@@ -508,13 +609,9 @@ int odp_shm_segment_info(odp_shm_t shm, uint32_t index, uint32_t num,
 			 odp_shm_segment_info_t seg_info[])
 {
 	shm_block_t *block;
+	odp_shm_segment_info_t seg[2];
+	uint32_t i, num_seg;
 	int idx = handle_to_idx(shm);
-	phys_addr_t pa;
-
-	if (index != 0 || num != 1) {
-		_ODP_ERR("Only single segment supported (%u, %u)\n", index, num);
-		return -1;
-	}
 
 	odp_spinlock_lock(&shm_tbl->lock);
 
@@ -524,12 +621,17 @@ int odp_shm_segment_info(odp_shm_t shm, uint32_t index, uint32_t num,
 	}
 
 	block = &shm_tbl->block[idx];
-	pa = rte_mem_virt2phy(block->mz->addr);
+	num_seg = shm_segments(block, seg);
 
-	seg_info[0].addr = (uintptr_t)block->mz->addr;
-	seg_info[0].iova = block->mz->iova != RTE_BAD_IOVA ? block->mz->iova : ODP_SHM_IOVA_INVALID;
-	seg_info[0].pa   = pa != RTE_BAD_IOVA ? pa : ODP_SHM_PA_INVALID;
-	seg_info[0].len  = block->size;
+	if (num == 0 || index >= num_seg || num > num_seg - index) {
+		odp_spinlock_unlock(&shm_tbl->lock);
+		_ODP_ERR("Invalid segment index %u, num %u (SHM has %u segments)\n",
+			 index, num, num_seg);
+		return -1;
+	}
+
+	for (i = 0; i < num; i++)
+		seg_info[i] = seg[index + i];
 
 	odp_spinlock_unlock(&shm_tbl->lock);
 
