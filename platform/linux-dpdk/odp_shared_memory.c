@@ -279,6 +279,9 @@ int odp_shm_capability(odp_shm_capability_t *capa)
 	capa->max_align = SHM_MAX_ALIGN;
 	capa->flags = SUPPORTED_SHM_FLAGS;
 
+	if (!rte_eal_has_hugepages())
+		capa->flags &= ~ODP_SHM_HP;
+
 	return 0;
 }
 
@@ -294,6 +297,11 @@ odp_shm_t odp_shm_reserve(const char *name, uint64_t size, uint64_t align,
 
 	if (name && strlen(name) + 1 > ODP_SHM_NAME_LEN) {
 		_ODP_ERR("SHM name too long (max %d)\n", ODP_SHM_NAME_LEN);
+		return ODP_SHM_INVALID;
+	}
+
+	if ((flags & ODP_SHM_HP) && !rte_eal_has_hugepages()) {
+		_ODP_ERR("ODP_SHM_HP requested but huge pages are not available\n");
 		return ODP_SHM_INVALID;
 	}
 
