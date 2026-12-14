@@ -824,6 +824,7 @@ static int cipher_gen_capability(const struct rte_crypto_param_range *key_size,
 		for (uint32_t iv_len = iv_size_min; iv_len <= iv_size_max; iv_len += iv_inc) {
 			odp_crypto_cipher_capability_t capa;
 
+			memset(&capa, 0, sizeof(capa));
 			capa.key_len = key_len;
 			capa.iv_len = iv_len;
 			capa.bit_mode = false;
@@ -1022,6 +1023,7 @@ static int auth_gen_capability(const struct rte_crypto_param_range *key_size,
 			     iv_len += iv_inc) {
 				odp_crypto_auth_capability_t capa;
 
+				memset(&capa, 0, sizeof(capa));
 				capa.digest_len = digest_len;
 				capa.key_len = key_len;
 				capa.iv_len = iv_len;
@@ -1029,6 +1031,7 @@ static int auth_gen_capability(const struct rte_crypto_param_range *key_size,
 				capa.aad_len.min = aad_size->min;
 				capa.aad_len.max = aad_size->max;
 				capa.aad_len.inc = aad_size->increment;
+				capa.aad_len.bit_mode = false;
 
 				idx = auth_capa_insert(src, &capa, idx,
 						       num_copy);
